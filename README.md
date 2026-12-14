@@ -197,6 +197,29 @@ while True:
         break
 ```
 
+## Relay
+
+Keeping your current gateway? payitgo creates each payment there with your gateway's own API
+key, one per mode (a test key manages the test key, a live key the live one). Read the relay
+and set the key:
+
+```python
+relay = client.relay.get()
+# {enabled, livemode, url: "https://api.payitgo.co/relay/v1",
+#  key: None, or {last4, set_at, next: {last4, usable_at} while a replacement waits}}
+
+relay = client.relay.set_key(os.environ["GATEWAY_API_KEY"])  # the same shape back
+if relay.key and relay.key.get("next"):
+    print("the new key takes over at", relay.key.next.usable_at)
+```
+
+Your gateway's key is never returned, only its last 4 characters (`key` is `None` while the
+mode has none). payitgo checks the key with your gateway first, and refuses one it does not
+accept (`400`). A new live key takes over a day later (`key.next.usable_at`); the first live key
+and every test key are used at once. A read-only or storefront key gets `403`, and `502` means
+your gateway did not answer the check: nothing was kept, try again. See
+[Keep your current gateway](https://api.payitgo.co/docs/relay).
+
 ## Payouts
 
 Pay your own clients (withdrawals from your platform, prizes, payroll) from your **payout
@@ -433,6 +456,8 @@ client.webhooks.test()                             # the delivery of a "ping" ev
 client.webhooks.construct_event(raw_body, signature_header, secret=None, tolerance=None)  # None: 300 seconds
 payitgo.Webhook.construct_event(raw_body, signature_header, secret, tolerance=300)  # no client needed
 client.events.list(type=None, after=None, created_after=None, limit=None)  # {events, has_more}, oldest first
+client.relay.get()                                 # {enabled, livemode, url, key: {last4, set_at, next?} or None}
+client.relay.set_key(key)                          # the relay: your gateway's key (only its last 4 come back)
 
 client.payouts.request(asset, address, amount, reference=None, *, tag=None, name=None, email=None, note=None,
                        claim=None, claim_assets=None, webhook_url=None)  # claim=True, no address: a claim link

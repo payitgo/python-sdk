@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 __all__ = ["Client", "Webhook", "PayitgoError", "SignatureVerificationError", "PayitgoObject", "WEBHOOK_EVENTS",
            "SIMULATION_OUTCOMES"]
 
@@ -129,6 +129,7 @@ class Client:
         self.payout_batches = _PayoutBatches(self)
         self.payout_wallets = _PayoutWallets(self)
         self.events = _Events(self)
+        self.relay = _Relay(self)
 
     def is_live(self):
         """Whether the key is a live key (its payments are real) rather than a test key.
@@ -303,6 +304,36 @@ class _Webhooks:
         if tolerance is None:
             tolerance = Webhook.DEFAULT_TOLERANCE
         return Webhook.construct_event(payload, signature_header, secret, tolerance)
+
+
+class _Relay:
+    """Keeping your current gateway: payitgo creates each payment there with your gateway's own
+    API key, which it keeps sealed and never returns (only its last 4 characters). A test key
+    manages the test key, a live key the live one. Any key of the account but a storefront's
+    reads the relay; setting the key takes a full-access key (a read-only or storefront key
+    gets 403)."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def get(self):
+        """The relay: {enabled, livemode, url, key}. key is None while the mode has no gateway
+        key, else {last4, set_at} (RFC 3339 str), plus next = {last4, usable_at} while a live
+        replacement key waits to take over."""
+        return self._client._request("GET", "/v1/relay")["relay"]
+
+    def set_key(self, key):
+        """Sets your gateway's API key for the mode and returns the relay, as get() does.
+
+        payitgo checks the key with your gateway first: a key your gateway does not accept is
+        refused (400) and nothing changes; if your gateway does not answer, 502. A new live key
+        takes over a day later (key.next says when); the first live key and every test key are
+        used at once. Safe to retry. An empty key raises ValueError, without a request; the
+        key is never put in an error.
+        """
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("payitgo: key is required")
+        return self._client._request("PUT", "/v1/relay/key", {"key": key})["relay"]
 
 
 class _Payouts:

@@ -941,6 +941,79 @@ class PayoutsTest(_GatewayTest):
                          ("failed", "it could not be sent: its money stays in the payout wallet"))
 
 
+# A gateway key as a merchant would paste it: it must never come back or be named in an error.
+GATEWAY_KEY = "GW-AAAA-BBBB-CCCC-5678"
+RELAY = {
+    "enabled": True, "livemode": True, "url": "https://api.payitgo.co/relay/v1",
+    "key": {"last4": "5678", "set_at": "2026-12-01T09:30:00Z",
+            "next": {"last4": "9abc", "usable_at": "2026-12-15T10:00:00Z"}},
+}
+
+
+class RelayTest(_GatewayTest):
+    def test_get(self):
+        self.reply(200, {"relay": RELAY})
+        relay = self.client.relay.get()
+        req = self.request()
+        self.assertEqual((req["method"], req["path"], req["body"]), ("GET", "/v1/relay", None))
+        self.assertEqual(req["headers"]["Authorization"], "Bearer " + KEY)
+        self.assertEqual(relay, RELAY)
+        self.assertEqual((relay.enabled, relay.livemode, relay.url), (True, True, "https://api.payitgo.co/relay/v1"))
+        self.assertEqual((relay.key.last4, relay.key.set_at), ("5678", "2026-12-01T09:30:00Z"))
+        self.assertEqual((relay.key.next.last4, relay.key.next.usable_at), ("9abc", "2026-12-15T10:00:00Z"))
+
+    def test_get_key_shapes(self):
+        # A key with no waiting replacement has no next.
+        self.reply(200, {"relay": dict(RELAY, livemode=False, key={"last4": "5678", "set_at": "2026-12-01T09:30:00Z"})})
+        relay = self.client.relay.get()
+        self.assertEqual(relay.key.last4, "5678")
+        self.assertNotIn("next", relay.key)
+        # A mode with no gateway key has key None.
+        self.reply(200, {"relay": dict(RELAY, enabled=False, livemode=False, key=None)})
+        relay = self.client.relay.get()
+        self.assertIsNone(relay.key)
+        self.assertIs(relay.enabled, False)
+
+    def test_set_key(self):
+        self.reply(200, {"relay": RELAY})
+        relay = self.client.relay.set_key(GATEWAY_KEY)
+        req = self.request()
+        self.assertEqual((req["method"], req["path"]), ("PUT", "/v1/relay/key"))
+        self.assertEqual(req["headers"]["Authorization"], "Bearer " + KEY)
+        self.assertEqual(req["headers"]["Content-Type"], "application/json")
+        self.assertEqual(req["body"], {"key": GATEWAY_KEY})
+        self.assertEqual(relay, RELAY)
+        self.assertEqual((relay.key.last4, relay.key.next.usable_at), ("5678", "2026-12-15T10:00:00Z"))
+        self.assertNotIn(GATEWAY_KEY, json.dumps(relay))
+
+    def test_set_key_needs_key(self):
+        for key in ("", "   ", None, 42):
+            with self.assertRaisesRegex(ValueError, "payitgo: key is required"):
+                self.client.relay.set_key(key)
+        self.assertEqual(self.server.requests, [])
+
+    def test_errors(self):
+        forbidden = "a read-only key cannot change the relay"
+        self.reply(403, {"error": forbidden})
+        with self.assertRaises(payitgo.PayitgoError) as ctx:
+            self.client.relay.set_key(GATEWAY_KEY)
+        self.assertEqual((ctx.exception.status, ctx.exception.message), (403, forbidden))
+        self.assertNotIn(GATEWAY_KEY, str(ctx.exception))
+        self.reply(403, {"error": "a storefront's key cannot read the relay"})
+        with self.assertRaises(payitgo.PayitgoError) as ctx:
+            self.client.relay.get()
+        self.assertEqual(ctx.exception.status, 403)
+        self.reply(400, {"error": "your gateway did not accept the key"})
+        with self.assertRaises(payitgo.PayitgoError) as ctx:
+            self.client.relay.set_key(GATEWAY_KEY)
+        self.assertEqual((ctx.exception.status, ctx.exception.message), (400, "your gateway did not accept the key"))
+        self.assertNotIn(GATEWAY_KEY, str(ctx.exception))
+        self.reply(502, {"error": "your gateway did not answer: try again in a moment"})
+        with self.assertRaises(payitgo.PayitgoError) as ctx:
+            self.client.relay.set_key(GATEWAY_KEY)
+        self.assertEqual(ctx.exception.status, 502)
+
+
 class ClientConstructEventTest(unittest.TestCase):
     def test_client_secret(self):
         client = payitgo.Client(KEY, base_url="http://x", webhook_secret=SECRET)
