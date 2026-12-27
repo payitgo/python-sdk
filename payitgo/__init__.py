@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-__version__ = "0.10.0"
+__version__ = "0.10.1"
 __all__ = ["Client", "Webhook", "PayitgoError", "SignatureVerificationError", "PayitgoObject", "WEBHOOK_EVENTS",
            "SIMULATION_OUTCOMES"]
 
@@ -327,7 +327,7 @@ class _Relay:
 
         payitgo checks the key with your gateway first: a key your gateway does not accept is
         refused (400) and nothing changes; if your gateway does not answer, 502. A new live key
-        takes over a day later (key.next says when); the first live key and every test key are
+        takes over a day later (key.next says when); the account's very first live key and every test key are
         used at once. Safe to retry. An empty key raises ValueError, without a request; the
         key is never put in an error.
         """
